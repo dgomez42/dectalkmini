@@ -159,6 +159,10 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
             String name = item.getTitle().toString();
             App.TextToSpeechChangeVoice(nameToNameCode(name));
             App.current_voice = name.toLowerCase();
+            // save it, so the TTS service (TalkBack etc.) uses this voice too
+            SharedPreferences.Editor voiceEditor = this.getSharedPreferences("settings", MODE_PRIVATE).edit();
+            voiceEditor.putString("voice", App.current_voice);
+            voiceEditor.apply();
             Toast.makeText(this, "voice set to " + name, Toast.LENGTH_SHORT).show();
             tts.speak(item.getTitle(), TextToSpeech.QUEUE_FLUSH, null, null);
         }

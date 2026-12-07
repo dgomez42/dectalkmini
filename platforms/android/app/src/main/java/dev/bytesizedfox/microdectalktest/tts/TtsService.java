@@ -34,13 +34,12 @@ public class TtsService extends TextToSpeechService {
 
     public void javaCallback(short[] iwave, int length) {
         // volume adjustment
-        for (int i = 0; i < iwave.length; i++) {
-            if (App.current_volume < 0) {
-                App.current_volume = 0;
-            }
-            float percent = (App.current_volume / 100.0f);
-            //System.out.println("Volume: " + String.valueOf(App.current_volume));
-            iwave[i] = (short) ( (float)iwave[i] * percent - 0.5f);
+        float gain = volumeGain(App.current_volume);
+        for (int i = 0; i < length; i++) {
+            int s = Math.round((float)iwave[i] * gain);
+            if (s > Short.MAX_VALUE) s = Short.MAX_VALUE;
+            else if (s < Short.MIN_VALUE) s = Short.MIN_VALUE;
+            iwave[i] = (short) s;
         }
 
         byte[] audioData = new byte[length * 2];
@@ -50,6 +49,19 @@ public class TtsService extends TextToSpeechService {
                 .put(iwave);
         mainCallback.audioAvailable(audioData,0, length * 2);
         //System.out.println("Audio Triggered!");
+    }
+
+    /*
+     * Volume slider 0..100. 0..50 scales DECtalk's own level from silent to full (50 = the engine's
+     * normal output, which used to be 100); 50..100 boosts it by up to 1.8x (about +5 dB), so the voice
+     * can be heard over music and navigation apps. DECtalk peaks near 18000, so 1.8x stays just under
+     * full scale; anything louder is clipped rather than wrapped.
+     */
+    static float volumeGain(float volume) {
+        if (volume <= 0) return 0.0f;
+        if (volume <= 50) return volume / 50.0f;
+        if (volume > 100) volume = 100;
+        return 1.0f + (volume - 50.0f) / 50.0f * 0.8f;
     }
 
     @Override
@@ -127,7 +139,7 @@ public class TtsService extends TextToSpeechService {
 
         System.out.println("Synthesize text");
 
-        ((App) getApplication().getApplicationContext()).loadPrefs(); // load the preferences if they haven't been already
+        ((App) getApplication().getApplicationContext()).reloadPrefs(); // pick up the voice, volume, rate and pitch saved in the app
 
         try {
             System.out.println("A");

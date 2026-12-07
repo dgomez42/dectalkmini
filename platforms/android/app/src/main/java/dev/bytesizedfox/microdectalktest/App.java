@@ -42,6 +42,13 @@ public class App extends Application {
 
     public static boolean isReady = false;
 
+    // read the saved settings again (the TTS service calls this for every request, so a voice
+    // chosen in the app is used even if the service was started before it was chosen)
+    public void reloadPrefs() {
+        isReady = false;
+        loadPrefs();
+    }
+
     public void loadPrefs() {
 
         if (isReady) { // preferences already set
