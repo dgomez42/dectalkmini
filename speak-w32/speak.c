@@ -12,7 +12,8 @@
 
 HINSTANCE hInst;
 HWND* btns = NULL;
-HWND root, text, start, stop, ratebar;
+HWND root, text, start, stop, ratebar, ratelabel, ratevalue;
+WNDPROC edit_proc = NULL;
 HBRUSH person_brush, black_brush;
 COLORREF person_color;
 ma_device_config config;
@@ -132,6 +133,27 @@ void ShowPerson(HDC hdc, const char* name, RECT* rc){
 	DeleteObject(hBitmap);
 }
 
+/* The text box is a multi-line edit, which normally keeps Tab for itself. Let Tab and Shift+Tab move
+   between the controls instead (Ctrl+Tab still types a tab), so keyboard and screen reader users can
+   leave the text box. */
+LRESULT CALLBACK EditProc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
+	if(msg == WM_GETDLGCODE){
+		LRESULT code = CallWindowProc(edit_proc, hWnd, msg, wp, lp);
+		MSG* m = (MSG*)lp;
+		if(m != NULL && m->message == WM_KEYDOWN && m->wParam == VK_TAB && !(GetKeyState(VK_CONTROL) & 0x8000)){
+			code &= ~(DLGC_WANTALLKEYS | DLGC_WANTTAB | DLGC_WANTMESSAGE);
+		}
+		return code;
+	}
+	return CallWindowProc(edit_proc, hWnd, msg, wp, lp);
+}
+
+static void update_rate_text(void) {
+	char buf[32];
+	sprintf(buf, "%d WPM", rate);
+	SetWindowText(ratevalue, buf);
+}
+
 LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
 	if(msg == WM_CLOSE){
 		DestroyWindow(hWnd);
@@ -165,6 +187,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
 			}
 			ma_mutex_unlock(&mutex);
 		}
+	}else if(msg == WM_SETFOCUS){
+		SetFocus(text);
 	}else if(msg == WM_SIZE){
 		RECT rc;
 		int i;
@@ -180,7 +204,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 		SetWindowPos(start, NULL, rc.right - 32 - 32 - 8, rc.bottom - 48 + 16 / 2, 0, 0, SWP_NOSIZE);
 		SetWindowPos(stop, NULL, rc.right - 32 - 8, rc.bottom - 48 + 16 / 2, 0, 0, SWP_NOSIZE);
+		SetWindowPos(ratelabel, NULL, 0, rc.bottom - 48 / 2 - 16 / 2, 48 * 2, 16, 0);
 		SetWindowPos(ratebar, NULL, 48 * 2, rc.bottom - 48 / 2 - 16 / 2, 0, 0, SWP_NOSIZE);
+		SetWindowPos(ratevalue, NULL, 48 * 2 + 128 + 32, rc.bottom - 48 / 2 - 16 / 2, 48 * 2, 16, 0);
 
 		SetWindowPos(text, NULL, 0, BTNSZ, rc.right - rc.left, rc.bottom - rc.top - BTNSZ - 48, 0);
 	}else if(msg == WM_DRAWITEM){
@@ -268,9 +294,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
 	}else if(msg == WM_PAINT){
 		PAINTSTRUCT ps;
 		HDC dc = BeginPaint(hWnd, &ps);
-		RECT rc, frc;
-		char buf[32];
-
+		RECT rc;
 		GetClientRect(hWnd, &rc);
 
 		rc.right = rc.right - rc.left;
@@ -280,24 +304,11 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 		FillRect(dc, &rc, GetSysColorBrush(COLOR_MENU));
 
-		SetTextAlign(dc, TA_CENTER | TA_TOP);
-		SetBkMode(dc, TRANSPARENT);
-		TextOut(dc, 48, rc.bottom - 48 / 2 - 16 / 2, "Speaking Rate", 13);
-
-		frc.left = 48 * 2 + 128 + 32;
-		frc.top = rc.bottom - 48 / 2 - 16 / 2;
-		frc.right = frc.left + 48 * 2;
-		frc.bottom = frc.top + 16;
-
-		sprintf(buf, "%d WPM", rate);
-		FrameRect(dc, &frc, black_brush);
-		TextOut(dc, 48 * 2 + 128 + 32 + 48, rc.bottom - 48 / 2 - 16 / 2, buf, strlen(buf));
-
 		EndPaint(hWnd, &ps);
 	}else if(msg == WM_HSCROLL){
 		if(ratebar == (HWND)lp){
 			rate = SendMessage(ratebar, TBM_GETPOS, 0, 0);
-			InvalidateRect(hWnd, NULL, FALSE);
+			update_rate_text();
 		}
 	}else{
 		return DefWindowProc(hWnd, msg, wp, lp);
@@ -341,14 +352,21 @@ BOOL InitWindow(int nCmdShow) {
 
 	start = CreateWindow("BUTTON", "Start", WS_VISIBLE | WS_CHILD | BS_OWNERDRAW | WS_TABSTOP, 0, 0, 32, 32, hWnd, (HMENU)200, hInst, NULL);
 	stop = CreateWindow("BUTTON", "Stop", WS_VISIBLE | WS_CHILD | BS_OWNERDRAW | WS_TABSTOP, 0, 0, 32, 32, hWnd, (HMENU)201, hInst, NULL);
-	ratebar = CreateWindow(TRACKBAR_CLASS, "Speed", WS_VISIBLE | WS_CHILD | WS_TABSTOP | WS_GROUP, 0, 0, 128 + 32, 16, hWnd, 0, hInst, NULL);
+	/* a real label right before the slider, so screen readers announce it as "Speaking Rate" */
+	ratelabel = CreateWindow("STATIC", "Speaking Rate", WS_VISIBLE | WS_CHILD | SS_CENTER, 0, 0, 48 * 2, 16, hWnd, 0, hInst, NULL);
+	ratebar = CreateWindow(TRACKBAR_CLASS, "Speaking Rate", WS_VISIBLE | WS_CHILD | WS_TABSTOP | WS_GROUP, 0, 0, 128 + 32, 16, hWnd, 0, hInst, NULL);
 	SendMessage(ratebar, TBM_SETRANGE, TRUE, MAKELPARAM(75, 600));
 	SendMessage(ratebar, TBM_SETPOS, TRUE, 200);
+	ratevalue = CreateWindow("STATIC", "", WS_VISIBLE | WS_CHILD | WS_BORDER | SS_CENTER, 0, 0, 48 * 2, 16, hWnd, 0, hInst, NULL);
+	rate = SendMessage(ratebar, TBM_GETPOS, 0, 0);
+	update_rate_text();
 
-	text = CreateWindow("EDIT", "", WS_VISIBLE | WS_CHILD | WS_BORDER | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE, 0, 0, 0, 0, hWnd, 0, hInst, NULL);
+	text = CreateWindow("EDIT", "", WS_VISIBLE | WS_CHILD | WS_BORDER | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_WANTRETURN | WS_TABSTOP | WS_GROUP, 0, 0, 0, 0, hWnd, 0, hInst, NULL);
+	edit_proc = (WNDPROC)SetWindowLongPtr(text, GWLP_WNDPROC, (LONG_PTR)EditProc);
 
 	ShowWindow(hWnd, nCmdShow);
 	UpdateWindow(hWnd);
+	SetFocus(text);
 	return TRUE;
 }
 
